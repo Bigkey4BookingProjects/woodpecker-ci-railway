@@ -83,4 +83,5 @@ fi
 log "backend=$WOODPECKER_BACKEND server=$WOODPECKER_SERVER hostname=$WOODPECKER_HOSTNAME"
 log "data=$DATA_DIR temp=$TEMP_DIR healthcheck=$WOODPECKER_HEALTHCHECK_ADDR"
 
-exec su-exec "$WP_UID:$WP_GID" /bin/woodpecker-agent.real "$@"
+# Reap orphaned workflow processes without running the agent or its init as root.
+exec su-exec "$WP_UID:$WP_GID" /sbin/tini -- /bin/woodpecker-agent.real "$@"
