@@ -44,6 +44,7 @@ RUN set -eux; \
         sed \
         su-exec \
         tar \
+        tini \
         tzdata \
         unzip \
         wget \
@@ -59,7 +60,8 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/plugin-git; \
     git --version; \
     bash --version | head -n 1; \
-    command -v plugin-git
+    command -v plugin-git; \
+    /sbin/tini --version
 
 # The base image's ENTRYPOINT is ["/bin/woodpecker-agent"] with no CMD. Shim that
 # binary rather than declaring an ENTRYPOINT of our own, which would blank the
