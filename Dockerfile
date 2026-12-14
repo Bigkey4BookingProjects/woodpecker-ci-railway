@@ -1,6 +1,28 @@
-# The CLI, lifted from its own published image so it floats with the same v3 tag.
+# The existing CLI is sourced from a pinned Linux amd64 image.
 # Used by the build-time self-test below, and available to pipelines.
-FROM woodpeckerci/woodpecker-cli:v3-alpine AS cli
+FROM woodpeckerci/woodpecker-cli:v3-alpine@sha256:f38a35a8164525f9b9b510bad26c02e63f6d85dd73399e8b482268cd46a7b4b4 AS cli
+
+# Build the Local cancellation fix against the exact source revision used in production.
+FROM golang:1.27.0-bookworm@sha256:ba5ef6614ca131b80a635fc6a7b715d9ee8a7f333debdbb81afb68259c7d48d4 AS cleanup-builder
+WORKDIR /src
+ENV GOTOOLCHAIN=local
+RUN git init -q \
+    && git fetch -q --depth=1 https://github.com/woodpecker-ci/woodpecker.git ba33b167d0dcb1ec569a6fe652db99b4d6428f84 \
+    && git checkout -q --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = ba33b167d0dcb1ec569a6fe652db99b4d6428f84
+# Fetch the public upstream commit, not a moving PR head. Fail closed on any byte change.
+RUN curl --fail --location --silent --show-error --max-time 60 \
+      https://github.com/woodpecker-ci/woodpecker/commit/a5b5c7d4362f2880717368c4ea2016684d0fd319.patch \
+      --output /tmp/local-cleanup.patch \
+    && echo '0842ef4fb820e38f746b61a67fea3566e3e256912b4d71846dd92f4f6769c39e  /tmp/local-cleanup.patch' | sha256sum -c - \
+    && git apply --check /tmp/local-cleanup.patch \
+    && git apply /tmp/local-cleanup.patch \
+    && go test -count=1 -timeout=60s ./pipeline/backend/local \
+    && mkdir -p /out \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags grpcnotrace \
+        -ldflags '-s -w -X go.woodpecker-ci.org/woodpecker/v3/version.Version=next-ba33b167d0-bigkey-cleanup1' \
+        -o /out/woodpecker-agent ./cmd/agent \
+    && /out/woodpecker-agent --version | grep -F next-ba33b167d0-bigkey-cleanup1
 
 # Woodpecker CI agent, prepared for Railway.
 #
@@ -9,7 +31,7 @@ FROM woodpeckerci/woodpecker-cli:v3-alpine AS cli
 # the one Woodpecker ships that works here: pipeline steps run as plain processes
 # on this container. That needs a shell, a git toolchain and the `plugin-git`
 # clone binary, none of which the published agent image carries.
-FROM woodpeckerci/woodpecker-agent:v3-alpine
+FROM woodpeckerci/woodpecker-agent:v3-alpine@sha256:70b00368a7631a8fa1aaf5be9d80e793209649b2c71d0f809b8d9eb5dbf37a27
 
 # The base ends on the alpine image's implicit root, but restate it so the layers
 # below are unambiguous if upstream ever adds a USER line.
@@ -66,7 +88,8 @@ RUN set -eux; \
 # The base image's ENTRYPOINT is ["/bin/woodpecker-agent"] with no CMD. Shim that
 # binary rather than declaring an ENTRYPOINT of our own, which would blank the
 # inherited CMD and force us to restate a start sequence that then rots against
-# the floating v3 tag.
+# the pinned image.
+COPY --from=cleanup-builder /out/woodpecker-agent /bin/woodpecker-agent
 COPY entrypoint.sh /bin/woodpecker-agent.wrapper
 RUN set -eux; \
     bash -n /bin/woodpecker-agent.wrapper; \
